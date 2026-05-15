@@ -30,6 +30,7 @@ entity neorv32_cpu_control is
     RISCV_ISA_E         : boolean; -- embedded-class register file extension
     RISCV_ISA_M         : boolean; -- mul/div extension
     RISCV_ISA_U         : boolean; -- user mode extension
+    RISCV_ISA_S         : boolean; -- supervisor mode extension
     RISCV_ISA_Zaamo     : boolean; -- atomic read-modify-write extension
     RISCV_ISA_Zalrsc    : boolean; -- atomic reservation-set operations extension
     RISCV_ISA_Zcb       : boolean; -- additional code size reduction instructions
@@ -127,10 +128,10 @@ architecture neorv32_cpu_control_rtl of neorv32_cpu_control is
 
   -- control and status registers (CSR) --
   type csr_t is record
-    prv_level    : std_ulogic; -- current privilege level
+    prv_level    : privilege_level_t; -- current privilege level
     mstatus_mie  : std_ulogic; -- machine-mode IRQ enable
     mstatus_mpie : std_ulogic; -- previous machine-mode IRQ enable
-    mstatus_mpp  : std_ulogic; -- machine previous privilege mode
+    mstatus_mpp  : privilege_level_t; -- machine previous privilege mode
     mstatus_mprv : std_ulogic; -- effective privilege level for load/stores
     mstatus_tw   : std_ulogic; -- do not allow user mode to execute WFI instruction when set
     mie_msi      : std_ulogic; -- machine software interrupt enable
@@ -143,10 +144,9 @@ architecture neorv32_cpu_control_rtl of neorv32_cpu_control is
     mtval        : std_ulogic_vector(31 downto 0); -- machine bad address or instruction
     mscratch     : std_ulogic_vector(31 downto 0); -- machine scratch register
     mcounteren   : std_ulogic_vector(31 downto 0); -- machine counter access enable
-    dcsr_ebreakm : std_ulogic; -- behavior of ebreak instruction in m-mode
-    dcsr_ebreaku : std_ulogic; -- behavior of ebreak instruction in u-mode
+    dcsr_ebreak  : privilege_level_vector; -- behavior of ebreak instruction in corresponding mode
     dcsr_step    : std_ulogic; -- single-step mode
-    dcsr_prv     : std_ulogic; -- current privilege level when entering debug mode
+    dcsr_prv     : privilege_level_t; -- current privilege level when entering debug mode
     dcsr_cause   : std_ulogic_vector(2 downto 0);  -- why was debug mode entered
     dpc          : std_ulogic_vector(31 downto 0); -- mode program counter
     dscratch0    : std_ulogic_vector(31 downto 0); -- debug mode scratch register 0
@@ -509,7 +509,7 @@ begin
   ctrl_o.lsu_wr       <= ctrl.lsu_wr;
   ctrl_o.lsu_mo_en    <= '1' when (exec.state = S_MEM_REQ) else '0'; -- write memory output registers
   ctrl_o.lsu_mi_en    <= '1' when (exec.state = S_MEM_RSP) else '0'; -- write memory input registers
-  ctrl_o.lsu_priv     <= csr.mstatus_mpp when (csr.mstatus_mprv = '1') else csr.prv_level; -- effective privilege level for loads/stores in M-mode
+  ctrl_o.lsu_priv     <= bool_to_ulogic_f(csr.mstatus_mpp = MACHINE) when (csr.mstatus_mprv = '1') else bool_to_ulogic_f(csr.prv_level = MACHINE); -- effective privilege level for loads/stores in M-mode
   -- control and status registers --
   ctrl_o.csr_we       <= ctrl.csr_we;
   ctrl_o.csr_re       <= ctrl.csr_re;
@@ -671,11 +671,11 @@ begin
     if (ctrl.csr_addr(11 downto 4) = csr_dcsr_c(11 downto 4)) and -- debug-mode-only CSR?
        RISCV_ISA_Sdext and (debug_ctrl.run = '0') then -- debug-mode implemented and not running?
       csr_valid(0) <= '0'; -- invalid access
-    elsif (RISCV_ISA_Zicntr or RISCV_ISA_Zihpm) and RISCV_ISA_U and (csr.prv_level = '0') and -- any user-mode counters available and in U-mode?
+    elsif (RISCV_ISA_Zicntr or RISCV_ISA_Zihpm) and RISCV_ISA_U and (csr.prv_level /= MACHINE) and -- any user-mode counters available and in U-mode?
           (ctrl.csr_addr(11 downto 8) = "1100") and (ctrl.csr_addr(6 downto 5) = "00") and -- U-mode counter CSRs
           (csr.mcounteren(to_integer(unsigned(ctrl.csr_addr(4 downto 0)))) = '0') then -- U-mode counter access not permitted by mcounteren
       csr_valid(0) <= '0'; -- invalid access
-    elsif (ctrl.csr_addr(9 downto 8) /= "00") and (csr.prv_level = '0') then -- invalid privilege level
+    elsif (ctrl.csr_addr(9 downto 8) /= "00") and (csr.prv_level /= MACHINE) then -- invalid privilege level
       csr_valid(0) <= '0'; -- invalid access
     else
       csr_valid(0) <= '1'; -- access granted
@@ -747,9 +747,9 @@ begin
             case exec.ir(instr_imm12_msb_c downto instr_imm12_lsb_c) is
               when funct12_ecall_c  => illegal_cmd <= '0'; -- ecall is always allowed
               when funct12_ebreak_c => illegal_cmd <= '0'; -- ebreak is always allowed
-              when funct12_mret_c   => illegal_cmd <= (not csr.prv_level) or debug_ctrl.run; -- mret allowed in (real/non-debug) M-mode only
+              when funct12_mret_c   => illegal_cmd <= bool_to_ulogic_f(csr.prv_level /= MACHINE) or debug_ctrl.run; -- mret allowed in (real/non-debug) M-mode only
               when funct12_dret_c   => illegal_cmd <= not debug_ctrl.run; -- dret allowed in debug mode only
-              when funct12_wfi_c    => illegal_cmd <= (not csr.prv_level) and csr.mstatus_tw; -- wfi allowed in M-mode or if TW is zero
+              when funct12_wfi_c    => illegal_cmd <= bool_to_ulogic_f(csr.prv_level /= MACHINE) and csr.mstatus_tw; -- wfi allowed in M-mode or if TW is zero
               when others           => illegal_cmd <= '1'; -- undefined
             end case;
           end if;
@@ -829,8 +829,7 @@ begin
   end process trap_buffer;
 
   -- environment break exception trigger --
-  ebreak_trig <= (trap.ebreak and (    csr.prv_level) and (not csr.dcsr_ebreakm) and (not debug_ctrl.run)) or -- M-mode trap on M-ebreak
-                 (trap.ebreak and (not csr.prv_level) and (not csr.dcsr_ebreaku) and (not debug_ctrl.run));   -- M-mode trap on U-ebreak
+  ebreak_trig <= (trap.ebreak and (not csr.dcsr_ebreak(csr.prv_level)) and (not debug_ctrl.run)); -- Only take trap when we don't have the debugger set on ebreak for this mode
 
 
   -- Trap Triggers --------------------------------------------------------------------------
@@ -855,7 +854,7 @@ begin
   trap.irq_fire(0) <= '1' when
     ((exec.state = S_EXECUTE) or (exec.state = S_SLEEP)) and -- trigger system IRQ only in S_EXECUTE state or in sleep mode
     (or_reduce_f(trap.irq_buf(irq_firq_15_c downto irq_msi_irq_c)) = '1') and -- pending system IRQ
-    ((csr.mstatus_mie = '1') or (csr.prv_level = priv_mode_u_c)) and -- IRQ only when in M-mode and MIE=1 OR when in U-mode
+    ((csr.mstatus_mie = '1') or (csr.prv_level = USER)) and -- IRQ only when in M-mode and MIE=1 OR when in U-mode
     (debug_ctrl.run = '0') and (csr.dcsr_step = '0') else '0'; -- no system IRQs when in debug-mode / during single-stepping
 
   -- debug halt request interrupt? --
@@ -903,7 +902,7 @@ begin
     trap_mti_c;  --when (trap.irq_buf(irq_mti_irq_c) = '1') else -- machine timer interrupt (MTI)
 
   -- environment call helper --
-  trap_env <= trap_env_c(6 downto 2) & csr.prv_level & csr.prv_level;
+  trap_env <= trap_env_c(6 downto 2) & encode_mpp(csr.prv_level);
 
   -- exception program counter: async. interrupt or sync. exception? --
   trap.pc <= exec.pc2 when (trap.cause(trap.cause'left) = '1') else exec.pc;
@@ -932,8 +931,7 @@ begin
     debug_ctrl.trig_halt  <= irq_dbg_i and (not debug_ctrl.run); -- external halt request (if not halted already)
     debug_ctrl.trig_step  <= (csr.dcsr_step and (not debug_ctrl.run)) when (exec.state = S_EXECUTE) else '0'; -- single-step mode
     debug_ctrl.trig_hw    <= hwtrig_i and (not debug_ctrl.run); -- enter debug-mode by HW trigger module
-    debug_ctrl.trig_break <= trap.ebreak and (debug_ctrl.run or ((    csr.prv_level) and csr.dcsr_ebreakm) or -- debug on M-ebreak
-                                                                ((not csr.prv_level) and csr.dcsr_ebreaku));  -- debug on U-ebreak
+    debug_ctrl.trig_break <= trap.ebreak and (debug_ctrl.run or csr.dcsr_ebreak(csr.prv_level)); -- Trigger debug when trigger bit is set for current mode
 
   end generate;
 
@@ -952,10 +950,10 @@ begin
   -- -------------------------------------------------------------------------------------------
   dcsr_rdata(31 downto 28) <= "0100"; -- xdebugver: external debug support compatible to spec. version 1.0
   dcsr_rdata(27 downto 16) <= (others => '0'); -- reserved
-  dcsr_rdata(15)           <= csr.dcsr_ebreakm; -- ebreakm: what happens on ebreak in m-mode? (normal trap OR debug-enter)
+  dcsr_rdata(15)           <= csr.dcsr_ebreak(MACHINE); -- ebreakm: what happens on ebreak in m-mode? (normal trap OR debug-enter)
   dcsr_rdata(14)           <= '0'; -- reserved
-  dcsr_rdata(13)           <= '0'; -- ebreaks: supervisor mode not implemented
-  dcsr_rdata(12)           <= csr.dcsr_ebreaku when RISCV_ISA_U else '0'; -- ebreaku: what happens on ebreak in u-mode? (normal trap OR debug-enter)
+  dcsr_rdata(13)           <= csr.dcsr_ebreak(SUPERVISOR) when RISCV_ISA_S else '0'; -- ebreaks: what happens on ebreak in s-mode? (normal trap OR debug-enter)
+  dcsr_rdata(12)           <= csr.dcsr_ebreak(USER) when RISCV_ISA_U else '0'; -- ebreaku: what happens on ebreak in u-mode? (normal trap OR debug-enter)
   dcsr_rdata(11)           <= '0'; -- stepie: interrupts are disabled during single-stepping
   dcsr_rdata(10)           <= '1'; -- stopcount: standard counters and HPMs are stopped when in debug mode
   dcsr_rdata(9)            <= '0'; -- stoptime: timers increment as usual
@@ -964,7 +962,7 @@ begin
   dcsr_rdata(4)            <= '1'; -- mprven: mstatus.mprv is also evaluated in debug mode
   dcsr_rdata(3)            <= '0'; -- nmip: no pending non-maskable interrupt
   dcsr_rdata(2)            <= csr.dcsr_step; -- step: single-step mode
-  dcsr_rdata(1 downto 0)   <= (others => csr.dcsr_prv); -- prv: privilege level when debug mode was entered
+  dcsr_rdata(1 downto 0)   <= encode_mpp(csr.dcsr_prv); -- prv: privilege level when debug mode was entered
 
 
   -- ****************************************************************************************************************************
@@ -994,10 +992,10 @@ begin
   csr_write_access: process(rstn_i, clk_i)
   begin
     if (rstn_i = '0') then
-      csr.prv_level    <= priv_mode_m_c;
+      csr.prv_level    <= MACHINE;
       csr.mstatus_mie  <= '0';
       csr.mstatus_mpie <= '0';
-      csr.mstatus_mpp  <= '0';
+      csr.mstatus_mpp  <= MACHINE;
       csr.mstatus_mprv <= '0';
       csr.mstatus_tw   <= '0';
       csr.mie_msi      <= '0';
@@ -1010,10 +1008,9 @@ begin
       csr.mcause       <= (others => '0');
       csr.mtval        <= (others => '0');
       csr.mcounteren   <= (others => '0');
-      csr.dcsr_ebreakm <= '0';
-      csr.dcsr_ebreaku <= '0';
+      csr.dcsr_ebreak  <= (others => '0');
       csr.dcsr_step    <= '0';
-      csr.dcsr_prv     <= '0';
+      csr.dcsr_prv     <= MACHINE;
       csr.dcsr_cause   <= (others => '0');
       csr.dpc          <= (others => '0');
       csr.dscratch0    <= (others => '0');
@@ -1028,7 +1025,7 @@ begin
           when csr_mstatus_c => -- machine status register (low word)
             csr.mstatus_mie  <= csr_wdata(3);
             csr.mstatus_mpie <= csr_wdata(7);
-            csr.mstatus_mpp  <= or_reduce_f(csr_wdata(12 downto 11)); -- everything != U will fall back to M
+            csr.mstatus_mpp  <= decode_mpp(csr_wdata(12 downto 11));
             csr.mstatus_mprv <= csr_wdata(17);
             csr.mstatus_tw   <= csr_wdata(21);
 
@@ -1058,9 +1055,10 @@ begin
 
           when csr_dcsr_c => -- debug mode control and status
             csr.dcsr_step    <= csr_wdata(2);
-            csr.dcsr_ebreaku <= csr_wdata(12);
-            csr.dcsr_ebreakm <= csr_wdata(15);
-            csr.dcsr_prv     <= or_reduce_f(csr_wdata(1 downto 0)); -- everything != U will fall back to M
+            csr.dcsr_ebreak(USER) <= csr_wdata(12);
+            csr.dcsr_ebreak(SUPERVISOR) <= csr_wdata(13);
+            csr.dcsr_ebreak(MACHINE) <= csr_wdata(15);
+            csr.dcsr_prv     <= decode_mpp(csr_wdata(1 downto 0));
 
           when csr_dpc_c => -- debug mode program counter
             csr.dpc <= csr_wdata(31 downto 1) & '0';
@@ -1079,12 +1077,12 @@ begin
       elsif (trap.env_enter = '1') then
         if (debug_ctrl.run = '0') then -- no CSR update when in debug-mode
           if RISCV_ISA_Sdext and (trap.cause(5) = '1') then -- trap to debug-mode
-            csr.prv_level  <= priv_mode_m_c;
+            csr.prv_level  <= MACHINE;
             csr.dcsr_cause <= trap.cause(2 downto 0);
             csr.dcsr_prv   <= csr.prv_level;
             csr.dpc        <= trap.pc(31 downto 1) & '0';
           else -- trap to machine-mode
-            csr.prv_level    <= priv_mode_m_c;
+            csr.prv_level    <= MACHINE;
             csr.mstatus_mpp  <= csr.prv_level;
             csr.mstatus_mie  <= '0';
             csr.mstatus_mpie <= csr.mstatus_mie;
@@ -1116,15 +1114,15 @@ begin
       elsif (trap.env_exit = '1') then
         if RISCV_ISA_Sdext and (debug_ctrl.run = '1') then -- return from debug-mode
           csr.prv_level <= csr.dcsr_prv;
-          if (csr.dcsr_prv /= priv_mode_m_c) then
+          if (csr.dcsr_prv /= MACHINE) then
             csr.mstatus_mprv <= '0'; -- clear if return to priv. level less than M
           end if;
         else -- return from machine-mode trap
           csr.prv_level <= csr.mstatus_mpp;
-          if (csr.mstatus_mpp /= priv_mode_m_c) then
+          if (csr.mstatus_mpp /= MACHINE) then
             csr.mstatus_mprv <= '0'; -- clear if return to priv. level less than M
           end if;
-          csr.mstatus_mpp  <= priv_mode_u_c; -- set to least-privileged level that is supported
+          csr.mstatus_mpp  <= USER; -- set to least-privileged level that is supported
           csr.mstatus_mie  <= csr.mstatus_mpie;
           csr.mstatus_mpie <= '1';
         end if;
@@ -1143,20 +1141,23 @@ begin
       end if;
       -- no user mode --
       if not RISCV_ISA_U then
-        csr.prv_level    <= priv_mode_m_c;
-        csr.mstatus_mpp  <= priv_mode_m_c;
+        csr.prv_level    <= MACHINE;
+        csr.mstatus_mpp  <= MACHINE;
         csr.mstatus_mprv <= '0';
         csr.mstatus_tw   <= '0';
-        csr.dcsr_ebreaku <= '0';
-        csr.dcsr_prv     <= '0';
+        csr.dcsr_ebreak(USER) <= '0';
+        csr.dcsr_prv     <= MACHINE;
         csr.mcounteren   <= (others => '0');
+      end if;
+      -- no supervisor mode --
+      if not RISCV_ISA_S then
+        csr.dcsr_ebreak(SUPERVISOR) <= '0';
       end if;
       -- no debug mode --
       if not RISCV_ISA_Sdext then
-        csr.dcsr_ebreakm <= '0';
+        csr.dcsr_ebreak  <= (others => '0');
         csr.dcsr_step    <= '0';
-        csr.dcsr_ebreaku <= '0';
-        csr.dcsr_prv     <= priv_mode_m_c;
+        csr.dcsr_prv     <= MACHINE;
         csr.dcsr_cause   <= (others => '0');
         csr.dpc          <= (others => '0');
         csr.dscratch0    <= (others => '0');
@@ -1188,8 +1189,7 @@ begin
           when csr_mstatus_c => -- machine status register, low word
             csr_rdata(3)  <= csr.mstatus_mie;
             csr_rdata(7)  <= csr.mstatus_mpie;
-            csr_rdata(11) <= csr.mstatus_mpp;
-            csr_rdata(12) <= csr.mstatus_mpp;
+            csr_rdata(12 downto 11) <= encode_mpp(csr.mstatus_mpp);
             csr_rdata(17) <= csr.mstatus_mprv;
             csr_rdata(21) <= csr.mstatus_tw and bool_to_ulogic_f(RISCV_ISA_U);
 

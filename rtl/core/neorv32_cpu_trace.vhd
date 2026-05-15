@@ -97,7 +97,7 @@ begin
       trace_buf.intr  <= arbiter.entry;
       trace_buf.ixl   <= "01"; -- XLEN = 32-bit
       if (ctrl_i.cnt_event(cnt_event_ir_c) = '1') then
-        trace_buf.mode  <= ctrl_i.cpu_priv & ctrl_i.cpu_priv;
+        trace_buf.mode  <= encode_mpp(ctrl_i.cpu_priv);
         trace_buf.debug <= ctrl_i.cpu_debug;
         trace_buf.compr <= ctrl_i.cnt_event(cnt_event_compr_c);
         if (ctrl_i.cnt_event(cnt_event_compr_c) = '1') then

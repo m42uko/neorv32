@@ -35,7 +35,7 @@ entity neorv32_cpu_frontend is
     ibus_rsp_i : in  bus_rsp_t; -- response
     -- PMP interface --
     pmp_addr_o : out std_ulogic_vector(31 downto 0); -- access address
-    pmp_priv_o : out std_ulogic; -- access privilege level
+    pmp_priv_o : out privilege_level_t; -- access privilege level
     pmp_err_i  : in  std_ulogic; -- PMP access fault
     -- back-end interface --
     frontend_o : out if_bus_t -- fetch data and status
@@ -69,7 +69,7 @@ architecture neorv32_cpu_frontend_rtl of neorv32_cpu_frontend is
     state : state_t;
     reset : std_ulogic; -- buffered restart request (after branch)
     addr  : std_ulogic_vector(31 downto 0); -- fetch address
-    priv  : std_ulogic; -- fetch privilege level
+    priv  : privilege_level_t; -- fetch privilege level
     debug : std_ulogic; -- debug-mode access
   end record;
   signal fetch : fetch_t;
@@ -106,7 +106,7 @@ begin
       fetch.state <= S_RESTART;
       fetch.reset <= '1'; -- reset IPB and issue engine
       fetch.addr  <= (others => '0');
-      fetch.priv  <= priv_mode_m_c;
+      fetch.priv  <= MACHINE;
       fetch.debug <= '0';
     elsif rising_edge(clk_i) then
       case fetch.state is
@@ -157,7 +157,7 @@ begin
   pmp_priv_o <= fetch.priv;
 
   -- instruction bus request --
-  ibus_req_o.meta  <= std_ulogic_vector(to_unsigned(HART_ID, 2)) & fetch.debug & fetch.priv & '1';
+  ibus_req_o.meta  <= std_ulogic_vector(to_unsigned(HART_ID, 2)) & fetch.debug & bool_to_ulogic_f(fetch.priv = MACHINE) & '1';
   ibus_req_o.addr  <= fetch.addr(31 downto 2) & "00"; -- word aligned
   ibus_req_o.stb   <= '1' when (fetch.state = S_REQUEST) and (ipb.free = "11") else '0';
   ibus_req_o.data  <= (others => '0'); -- read-only

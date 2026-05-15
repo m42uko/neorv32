@@ -223,7 +223,7 @@ package neorv32_package is
     trap      : std_ulogic; -- set if the current instruction causes a sync exception
     halt      : std_ulogic; -- set if last instruction before halting
     intr      : std_ulogic; -- set if executing the first instruction of a trap handler
-    mode      : std_ulogic_vector(1 downto 0); -- 00 = user mode, 11 = machine mode
+    mode      : std_ulogic_vector(1 downto 0); -- 00 = user mode, 01 = supervisor mode, 11 = machine mode
     ixl       : std_ulogic_vector(1 downto 0); -- XLEN; 01 = 32-bit
     debug     : std_ulogic; -- set if instruction is executed in debug-mode
     compr     : std_ulogic; -- set if instruction is a decompressed instruction
@@ -679,103 +679,6 @@ package neorv32_package is
 -- **********************************************************************************************************
 -- CPU Control
 -- **********************************************************************************************************
-
-  -- Main CPU Control Bus -------------------------------------------------------------------
-  -- -------------------------------------------------------------------------------------------
-  type ctrl_bus_t is record
-    -- instruction fetch --
-    if_reset     : std_ulogic;                     -- restart instruction fetch
-    if_ready     : std_ulogic;                     -- ready for next instruction
-    -- program counter --
-    pc_cur       : std_ulogic_vector(31 downto 0); -- address of current instruction
-    pc_nxt       : std_ulogic_vector(31 downto 0); -- address of next instruction
-    pc_ret       : std_ulogic_vector(31 downto 0); -- return address
-    -- register file --
-    rf_wb_en     : std_ulogic; -- write back enable
-    rf_rs1       : std_ulogic_vector(4 downto 0);  -- source register 1 address
-    rf_rs2       : std_ulogic_vector(4 downto 0);  -- source register 2 address
-    rf_rd        : std_ulogic_vector(4 downto 0);  -- destination register address
-    rf_zero      : std_ulogic;                     -- allow/force write access to x0
-    -- alu --
-    alu_op       : std_ulogic_vector(2 downto 0);  -- operation select
-    alu_sub      : std_ulogic;                     -- addition/subtraction control
-    alu_opa_mux  : std_ulogic;                     -- operand A select (0=rs1, 1=PC)
-    alu_opb_mux  : std_ulogic;                     -- operand B select (0=rs2, 1=IMM)
-    alu_unsigned : std_ulogic;                     -- is unsigned operation
-    alu_imm      : std_ulogic_vector(31 downto 0); -- immediate
-    alu_cp_alu   : std_ulogic;                     -- base co-processor trigger (one-shot)
-    alu_cp_cfu   : std_ulogic;                     -- CFU co-processor trigger (one-shot)
-    alu_cp_fpu   : std_ulogic;                     -- FPU co-processor trigger (one-shot)
-    -- load/store unit --
-    lsu_req      : std_ulogic;                     -- trigger memory access request
-    lsu_rd       : std_ulogic;                     -- read access
-    lsu_wr       : std_ulogic;                     -- write access
-    lsu_mo_en    : std_ulogic;                     -- output register write enable
-    lsu_mi_en    : std_ulogic;                     -- input register write enable
-    lsu_priv     : std_ulogic;                     -- effective privilege mode for load/store
-    -- control and status registers --
-    csr_we       : std_ulogic;                     -- write-enable
-    csr_re       : std_ulogic;                     -- read-enable
-    csr_addr     : std_ulogic_vector(11 downto 0); -- address
-    csr_wdata    : std_ulogic_vector(31 downto 0); -- write data
-    -- counter events --
-    cnt_event    : std_ulogic_vector(10 downto 0); -- counter increment events
-    -- instruction word --
-    ir_funct3    : std_ulogic_vector(2 downto 0);  -- funct3 bit field
-    ir_funct12   : std_ulogic_vector(11 downto 0); -- funct12 bit field
-    ir_opcode    : std_ulogic_vector(6 downto 0);  -- opcode bit field
-    ir_rvc       : std_ulogic_vector(15 downto 0); -- compressed instruction word
-    -- status --
-    cpu_priv     : std_ulogic;                     -- effective privilege mode
-    cpu_trap     : std_ulogic;                     -- set when CPU is entering trap
-    cpu_sync_exc : std_ulogic;                     -- set when CPU encounters a synchronous exception
-    cpu_debug    : std_ulogic;                     -- set when CPU is in debug mode
-    cpu_fence    : std_ulogic_vector(1 downto 0);  -- memory ordering; [1] = instructions, [0] = data
-  end record;
-
-  -- control bus reset termination --
-  constant ctrl_bus_zero_c : ctrl_bus_t := (
-    if_reset     => '0',
-    if_ready     => '0',
-    pc_cur       => (others => '0'),
-    pc_nxt       => (others => '0'),
-    pc_ret       => (others => '0'),
-    rf_wb_en     => '0',
-    rf_rs1       => (others => '0'),
-    rf_rs2       => (others => '0'),
-    rf_rd        => (others => '0'),
-    rf_zero      => '0',
-    alu_op       => (others => '0'),
-    alu_sub      => '0',
-    alu_opa_mux  => '0',
-    alu_opb_mux  => '0',
-    alu_unsigned => '0',
-    alu_imm      => (others => '0'),
-    alu_cp_alu   => '0',
-    alu_cp_cfu   => '0',
-    alu_cp_fpu   => '0',
-    lsu_req      => '0',
-    lsu_rd       => '0',
-    lsu_wr       => '0',
-    lsu_mo_en    => '0',
-    lsu_mi_en    => '0',
-    lsu_priv     => '0',
-    csr_we       => '0',
-    csr_re       => '0',
-    csr_addr     => (others => '0'),
-    csr_wdata    => (others => '0'),
-    cnt_event    => (others => '0'),
-    ir_funct3    => (others => '0'),
-    ir_funct12   => (others => '0'),
-    ir_opcode    => (others => '0'),
-    ir_rvc       => (others => '0'),
-    cpu_priv     => '0',
-    cpu_trap     => '0',
-    cpu_sync_exc => '0',
-    cpu_debug    => '0',
-    cpu_fence    => (others => '0')
-  );
-
   -- Instruction Fetch Interface ------------------------------------------------------------
   -- -------------------------------------------------------------------------------------------
   type if_bus_t is record
@@ -885,8 +788,10 @@ package neorv32_package is
 
   -- Privilege Modes ------------------------------------------------------------------------
   -- -------------------------------------------------------------------------------------------
-  constant priv_mode_m_c : std_ulogic := '1'; -- machine mode
-  constant priv_mode_u_c : std_ulogic := '0'; -- user mode
+  type privilege_level_t is (MACHINE, SUPERVISOR, USER);
+  type privilege_level_vector is array (privilege_level_t) of std_ulogic;
+  function encode_mpp(prv: privilege_level_t) return std_ulogic_vector;
+  function decode_mpp(prv: std_ulogic_vector(1 downto 0)) return privilege_level_t;
 
   -- Counter Events -------------------------------------------------------------------------
   -- -------------------------------------------------------------------------------------------
@@ -920,6 +825,102 @@ package neorv32_package is
   function bit_rev_f        (d : std_ulogic_vector                ) return std_ulogic_vector;
   function replicate_f      (d : std_ulogic; n : natural          ) return std_ulogic_vector;
   function to_hexstring_f   (d : std_ulogic_vector                ) return string;
+
+    -- Main CPU Control Bus -------------------------------------------------------------------
+  -- -------------------------------------------------------------------------------------------
+  type ctrl_bus_t is record
+    -- instruction fetch --
+    if_reset     : std_ulogic;                     -- restart instruction fetch
+    if_ready     : std_ulogic;                     -- ready for next instruction
+    -- program counter --
+    pc_cur       : std_ulogic_vector(31 downto 0); -- address of current instruction
+    pc_nxt       : std_ulogic_vector(31 downto 0); -- address of next instruction
+    pc_ret       : std_ulogic_vector(31 downto 0); -- return address
+    -- register file --
+    rf_wb_en     : std_ulogic; -- write back enable
+    rf_rs1       : std_ulogic_vector(4 downto 0);  -- source register 1 address
+    rf_rs2       : std_ulogic_vector(4 downto 0);  -- source register 2 address
+    rf_rd        : std_ulogic_vector(4 downto 0);  -- destination register address
+    rf_zero      : std_ulogic;                     -- allow/force write access to x0
+    -- alu --
+    alu_op       : std_ulogic_vector(2 downto 0);  -- operation select
+    alu_sub      : std_ulogic;                     -- addition/subtraction control
+    alu_opa_mux  : std_ulogic;                     -- operand A select (0=rs1, 1=PC)
+    alu_opb_mux  : std_ulogic;                     -- operand B select (0=rs2, 1=IMM)
+    alu_unsigned : std_ulogic;                     -- is unsigned operation
+    alu_imm      : std_ulogic_vector(31 downto 0); -- immediate
+    alu_cp_alu   : std_ulogic;                     -- base co-processor trigger (one-shot)
+    alu_cp_cfu   : std_ulogic;                     -- CFU co-processor trigger (one-shot)
+    alu_cp_fpu   : std_ulogic;                     -- FPU co-processor trigger (one-shot)
+    -- load/store unit --
+    lsu_req      : std_ulogic;                     -- trigger memory access request
+    lsu_rd       : std_ulogic;                     -- read access
+    lsu_wr       : std_ulogic;                     -- write access
+    lsu_mo_en    : std_ulogic;                     -- output register write enable
+    lsu_mi_en    : std_ulogic;                     -- input register write enable
+    lsu_priv     : std_ulogic;                     -- effective privilege mode for load/store
+    -- control and status registers --
+    csr_we       : std_ulogic;                     -- write-enable
+    csr_re       : std_ulogic;                     -- read-enable
+    csr_addr     : std_ulogic_vector(11 downto 0); -- address
+    csr_wdata    : std_ulogic_vector(31 downto 0); -- write data
+    -- counter events --
+    cnt_event    : std_ulogic_vector(10 downto 0); -- counter increment events
+    -- instruction word --
+    ir_funct3    : std_ulogic_vector(2 downto 0);  -- funct3 bit field
+    ir_funct12   : std_ulogic_vector(11 downto 0); -- funct12 bit field
+    ir_opcode    : std_ulogic_vector(6 downto 0);  -- opcode bit field
+    ir_rvc       : std_ulogic_vector(15 downto 0); -- compressed instruction word
+    -- status --
+    cpu_priv     : privilege_level_t;              -- effective privilege mode
+    cpu_trap     : std_ulogic;                     -- set when CPU is entering trap
+    cpu_sync_exc : std_ulogic;                     -- set when CPU encounters a synchronous exception
+    cpu_debug    : std_ulogic;                     -- set when CPU is in debug mode
+    cpu_fence    : std_ulogic_vector(1 downto 0);  -- memory ordering; [1] = instructions, [0] = data
+  end record;
+
+  -- control bus reset termination --
+  constant ctrl_bus_zero_c : ctrl_bus_t := (
+    if_reset     => '0',
+    if_ready     => '0',
+    pc_cur       => (others => '0'),
+    pc_nxt       => (others => '0'),
+    pc_ret       => (others => '0'),
+    rf_wb_en     => '0',
+    rf_rs1       => (others => '0'),
+    rf_rs2       => (others => '0'),
+    rf_rd        => (others => '0'),
+    rf_zero      => '0',
+    alu_op       => (others => '0'),
+    alu_sub      => '0',
+    alu_opa_mux  => '0',
+    alu_opb_mux  => '0',
+    alu_unsigned => '0',
+    alu_imm      => (others => '0'),
+    alu_cp_alu   => '0',
+    alu_cp_cfu   => '0',
+    alu_cp_fpu   => '0',
+    lsu_req      => '0',
+    lsu_rd       => '0',
+    lsu_wr       => '0',
+    lsu_mo_en    => '0',
+    lsu_mi_en    => '0',
+    lsu_priv     => '0',
+    csr_we       => '0',
+    csr_re       => '0',
+    csr_addr     => (others => '0'),
+    csr_wdata    => (others => '0'),
+    cnt_event    => (others => '0'),
+    ir_funct3    => (others => '0'),
+    ir_funct12   => (others => '0'),
+    ir_opcode    => (others => '0'),
+    ir_rvc       => (others => '0'),
+    cpu_priv     => USER,
+    cpu_trap     => '0',
+    cpu_sync_exc => '0',
+    cpu_debug    => '0',
+    cpu_fence    => (others => '0')
+  );
 
 -- **********************************************************************************************************
 -- NEORV32 Processor Top Entity (component prototype)
@@ -1149,6 +1150,32 @@ package neorv32_package is
 end neorv32_package;
 
 package body neorv32_package is
+
+  -- **********************************************************************************************************
+  -- CPU Control
+  -- **********************************************************************************************************
+  function encode_mpp(prv: privilege_level_t) return std_ulogic_vector is
+    variable ret : std_ulogic_vector(1 downto 0);
+  begin
+    with prv select ret :=
+      "11" when MACHINE,
+      "01" when SUPERVISOR,
+      "00" when USER;
+    return ret;
+  end function encode_mpp;
+  function decode_mpp(prv: std_ulogic_vector(1 downto 0)) return privilege_level_t is
+    variable ret : privilege_level_t;
+  begin
+    case prv is
+      when "11" => ret := MACHINE;
+      when "01" => ret := SUPERVISOR;
+      when "00" => ret := USER;
+      when others =>
+        report "decode_mpp received invalid privilege level " & to_hstring(prv) severity ERROR;
+        ret := MACHINE;
+    end case;
+    return ret;
+  end function decode_mpp;
 
 -- **********************************************************************************************************
 -- Helper Functions

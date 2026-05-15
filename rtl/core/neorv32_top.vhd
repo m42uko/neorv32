@@ -40,6 +40,7 @@ entity neorv32_top is
     RISCV_ISA_E         : boolean                        := false;         -- embedded RF extension
     RISCV_ISA_M         : boolean                        := false;         -- mul/div extension
     RISCV_ISA_U         : boolean                        := false;         -- user mode extension
+    RISCV_ISA_S         : boolean                        := false;         -- supervisor mode extension
     RISCV_ISA_Zaamo     : boolean                        := false;         -- atomic read-modify-write operations extension
     RISCV_ISA_Zalrsc    : boolean                        := false;         -- atomic reservation-set operations extension
     RISCV_ISA_Zba       : boolean                        := false;         -- shifted-add bit-manipulation extension
@@ -535,6 +536,7 @@ begin
       RISCV_ISA_E         => RISCV_ISA_E,
       RISCV_ISA_M         => RISCV_ISA_M,
       RISCV_ISA_U         => RISCV_ISA_U,
+      RISCV_ISA_S         => RISCV_ISA_S,
       RISCV_ISA_Zaamo     => RISCV_ISA_Zaamo,
       RISCV_ISA_Zalrsc    => RISCV_ISA_Zalrsc,
       RISCV_ISA_Zba       => RISCV_ISA_Zba,

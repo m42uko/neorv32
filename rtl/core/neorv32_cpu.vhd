@@ -31,6 +31,7 @@ entity neorv32_cpu is
     RISCV_ISA_E         : boolean;                        -- embedded RF extension
     RISCV_ISA_M         : boolean;                        -- mul/div extension
     RISCV_ISA_U         : boolean;                        -- user mode extension
+    RISCV_ISA_S         : boolean;                        -- supervisor mode extension
     RISCV_ISA_Zaamo     : boolean;                        -- atomic read-modify-write operations extension
     RISCV_ISA_Zalrsc    : boolean;                        -- atomic reservation-set operations extension
     RISCV_ISA_Zba       : boolean;                        -- shifted-add bit-manipulation extension
@@ -120,7 +121,7 @@ architecture neorv32_cpu_rtl of neorv32_cpu is
 
   -- wiring --
   signal if_pmp_addr : std_ulogic_vector(31 downto 0); -- instruction fetch access address
-  signal if_pmp_priv : std_ulogic;                     -- instruction fetch access privilege level
+  signal if_pmp_priv : privilege_level_t;              -- instruction fetch access privilege level
   signal if_pmp_err  : std_ulogic;                     -- instruction fetch PMP access fault
   signal rw_pmp_err  : std_ulogic;                     -- data access PMP access fault
   signal hwtrig      : std_ulogic;                     -- hardware trigger firing
@@ -253,6 +254,7 @@ begin
     RISCV_ISA_E         => RISCV_ISA_E,         -- embedded RF extension
     RISCV_ISA_M         => RISCV_ISA_M,         -- mul/div extension
     RISCV_ISA_U         => RISCV_ISA_U,         -- user mode extension
+    RISCV_ISA_S         => RISCV_ISA_S,         -- supervisor mode extension
     RISCV_ISA_Zaamo     => RISCV_ISA_Zaamo,     -- atomic read-modify-write operations extension
     RISCV_ISA_Zalrsc    => RISCV_ISA_Zalrsc,    -- atomic reservation-set operations extension
     RISCV_ISA_Zcb       => riscv_zcb_c,         -- additional code size reduction instructions
@@ -363,6 +365,7 @@ begin
       ZIHPM_EN     => RISCV_ISA_Zihpm,     -- hardware performance monitors (HPMs)
       SMCNTRPMF_EN => RISCV_ISA_Smcntrpmf, -- counter privilege-mode filtering
       UMODE_EN     => RISCV_ISA_U,         -- user-mode
+      SMODE_EN     => RISCV_ISA_S,         -- supervisor-mode
       HPM_NUM      => HPM_NUM_CNTS,        -- number of implemented HPM counters
       HPM_WIDTH    => HPM_CNT_WIDTH        -- total size of HPM counters
     )
@@ -500,7 +503,7 @@ begin
       csr_o    => xcsr_pmp,      -- CSR read data
       -- instruction access check --
       i_addr_i => if_pmp_addr,   -- access address
-      i_priv_i => if_pmp_priv,   -- access privilege
+      i_priv_i => bool_to_ulogic_f(if_pmp_priv = MACHINE),   -- access privilege
       i_err_o  => if_pmp_err,    -- PMP fault
       -- data access check --
       d_addr_i => alu_add,       -- access address

@@ -34,11 +34,11 @@ entity neorv32_cpu_pmp is
     csr_o    : out std_ulogic_vector(31 downto 0); -- CSR read data
     -- instruction access check --
     i_addr_i : in  std_ulogic_vector(31 downto 0); -- access address
-    i_priv_i : in  std_ulogic; -- access privilege
+    i_priv_i : in  std_ulogic; -- access privilege = machine mode
     i_err_o  : out std_ulogic; -- PMP fault
     -- data access check --
     d_addr_i : in  std_ulogic_vector(31 downto 0); -- access address
-    d_priv_i : in  std_ulogic; -- access privilege
+    d_priv_i : in  std_ulogic; -- access privilege = machine mode
     d_err_o  : out std_ulogic  -- PMP fault
   );
 end neorv32_cpu_pmp;
@@ -98,6 +98,10 @@ architecture neorv32_cpu_pmp_rtl of neorv32_cpu_pmp is
 
   -- access check prioritizing logic --
   signal fail_ex, fail_rw : std_ulogic_vector(NUM_REGIONS downto 0);
+
+  -- helper constants
+  constant priv_mode_m_c : std_ulogic := '1'; -- machine mode
+  constant priv_mode_u_c : std_ulogic := '0'; -- user mode
 
 begin
 

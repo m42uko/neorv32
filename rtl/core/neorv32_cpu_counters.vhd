@@ -26,6 +26,7 @@ entity neorv32_cpu_counters is
     ZIHPM_EN     : boolean;               -- hardware performance monitors
     SMCNTRPMF_EN : boolean;               -- counter privilege-mode filtering
     UMODE_EN     : boolean;               -- user-mode
+    SMODE_EN     : boolean;               -- supervisor mode
     HPM_NUM      : natural range 0 to 29; -- number of implemented HPM counters
     HPM_WIDTH    : natural range 0 to 64  -- total size of HPM counters
   );
@@ -51,7 +52,8 @@ architecture neorv32_cpu_counters_rtl of neorv32_cpu_counters is
 
   -- counter increment control --
   signal inhibit, cnt_inc : std_ulogic_vector(31 downto 0);
-  signal pmf_cy, pmf_ir, pmf_inh : std_ulogic_vector(1 downto 0);
+  signal pmf_cy, pmf_ir : privilege_level_vector;
+  signal pmf_inh : std_ulogic_vector(1 downto 0); -- counter inhibit (e.g. during debugging or if disabled by CSR)
 
   -- HPM read-backs --
   type hpmevent_t is array (3 to 31) of std_ulogic_vector(10 downto 0);
@@ -133,16 +135,24 @@ begin
       elsif rising_edge(clk_i) then
         if (pmf_acc = '1') and (ctrl_i.csr_we = '1') then
           if (ctrl_i.csr_addr(1 downto 0) = csr_mcyclecfgh_c(1 downto 0)) then
-            pmf_cy <= ctrl_i.csr_wdata(30) & ctrl_i.csr_wdata(28);
+            pmf_cy(MACHINE) <= ctrl_i.csr_wdata(30);
+            pmf_cy(SUPERVISOR) <= ctrl_i.csr_wdata(29);
+            pmf_cy(USER) <= ctrl_i.csr_wdata(28);
           end if;
           if (ctrl_i.csr_addr(1 downto 0) = csr_minstretcfgh_c(1 downto 0)) then
-            pmf_ir <= ctrl_i.csr_wdata(30) & ctrl_i.csr_wdata(28);
+            pmf_ir(MACHINE) <= ctrl_i.csr_wdata(30);
+            pmf_ir(SUPERVISOR) <= ctrl_i.csr_wdata(29);
+            pmf_ir(USER) <= ctrl_i.csr_wdata(28);
           end if;
         end if;
-        -- no-user-mode override --
+        -- no-user/supervisor-mode override --
         if not UMODE_EN then
-          pmf_cy(0) <= '0';
-          pmf_ir(0) <= '0';
+          pmf_cy(USER) <= '0';
+          pmf_ir(USER) <= '0';
+        end if;
+        if not SMODE_EN then
+          pmf_cy(SUPERVISOR) <= '0';
+          pmf_ir(SUPERVISOR) <= '0';
         end if;
       end if;
     end process pmf_reg;
@@ -153,18 +163,20 @@ begin
       pmf_rd <= (others => '0');
       if (pmf_acc = '1') and (ctrl_i.csr_re = '1') then
         if (ctrl_i.csr_addr(0) = '1') then -- mcyclecfgh
-          pmf_rd(30) <= pmf_cy(1);
-          pmf_rd(28) <= pmf_cy(0);
+          pmf_rd(30) <= pmf_cy(MACHINE);
+          pmf_rd(29) <= pmf_cy(SUPERVISOR);
+          pmf_rd(28) <= pmf_cy(USER);
         else -- minstretcfgh
-          pmf_rd(30) <= pmf_ir(1);
-          pmf_rd(28) <= pmf_ir(0);
+          pmf_rd(30) <= pmf_ir(MACHINE);
+          pmf_rd(29) <= pmf_ir(SUPERVISOR);
+          pmf_rd(28) <= pmf_ir(USER);
         end if;
       end if;
     end process pmf_read_back;
 
     -- counter-inhibit according to current privilege-mode --
-    pmf_inh(0) <= pmf_cy(1) when (ctrl_i.cpu_priv = priv_mode_m_c) or (UMODE_EN = false) else pmf_cy(0);
-    pmf_inh(1) <= pmf_ir(1) when (ctrl_i.cpu_priv = priv_mode_m_c) or (UMODE_EN = false) else pmf_ir(0);
+    pmf_inh(0) <= pmf_cy(ctrl_i.cpu_priv);
+    pmf_inh(1) <= pmf_ir(ctrl_i.cpu_priv);
   end generate;
 
   -- filtering disabled --
