@@ -156,6 +156,7 @@ begin
       sel_string_f(riscv_b_c,           "b",          "" ) &
       sel_string_f(RISCV_ISA_C,         "c",          "" ) &
       sel_string_f(RISCV_ISA_M,         "m",          "" ) &
+      sel_string_f(RISCV_ISA_S,         "s",          "" ) &
       sel_string_f(RISCV_ISA_U,         "u",          "" ) &
       sel_string_f(true,                "x",          "" ) & -- always enabled
       sel_string_f(RISCV_ISA_Zaamo,     "_zaamo",     "" ) &

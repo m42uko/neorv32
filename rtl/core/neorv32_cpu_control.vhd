@@ -574,6 +574,10 @@ begin
       when csr_mcounteren_c | csr_menvcfg_c | csr_menvcfgh_c =>
         csr_valid(2) <= bool_to_ulogic_f(RISCV_ISA_U);
 
+      -- machine-controlled supervisor-mode CSRs --
+      when csr_medeleg_c | csr_mideleg_c =>
+        csr_valid(2) <= bool_to_ulogic_f(RISCV_ISA_S);
+
       -- physical memory protection (PMP) --
       when csr_pmpcfg0_c   | csr_pmpcfg1_c   | csr_pmpcfg2_c   | csr_pmpcfg3_c   | -- lowest 4 configuration registers only
            csr_pmpaddr0_c  | csr_pmpaddr1_c  | csr_pmpaddr2_c  | csr_pmpaddr3_c  | -- lowest 16 address registers only
@@ -677,7 +681,9 @@ begin
           (ctrl.csr_addr(11 downto 8) = "1100") and (ctrl.csr_addr(6 downto 5) = "00") and -- U-mode counter CSRs
           (csr.mcounteren(to_integer(unsigned(ctrl.csr_addr(4 downto 0)))) = '0') then -- U-mode counter access not permitted by mcounteren
       csr_valid(0) <= '0'; -- invalid access
-    elsif (ctrl.csr_addr(9 downto 8) /= "00") and (csr.prv_level /= MACHINE) then -- invalid privilege level
+    elsif (ctrl.csr_addr(9 downto 8) = encode_mpp(MACHINE) or ctrl.csr_addr(9 downto 8) = encode_mpp(HYPERVISOR)) and (csr.prv_level /= MACHINE) then -- invalid privilege level for machine/hypervisor mode CSRs
+      csr_valid(0) <= '0'; -- invalid access
+    elsif (ctrl.csr_addr(9 downto 8) = encode_mpp(SUPERVISOR)) and (csr.prv_level = USER) then -- invalid privilege level for supervisor-mode CSRs
       csr_valid(0) <= '0'; -- invalid access
     else
       csr_valid(0) <= '1'; -- access granted
@@ -1208,6 +1214,7 @@ begin
             csr_rdata(0)  <= bool_to_ulogic_f(RISCV_ISA_A);
             csr_rdata(1)  <= bool_to_ulogic_f(RISCV_ISA_B);
             csr_rdata(2)  <= bool_to_ulogic_f(RISCV_ISA_C);
+            csr_rdata(18) <= bool_to_ulogic_f(RISCV_ISA_S);
             csr_rdata(4)  <= bool_to_ulogic_f(RISCV_ISA_E);
             csr_rdata(8)  <= bool_to_ulogic_f(not RISCV_ISA_E);
             csr_rdata(12) <= bool_to_ulogic_f(RISCV_ISA_M);

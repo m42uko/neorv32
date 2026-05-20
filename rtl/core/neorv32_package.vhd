@@ -791,7 +791,7 @@ package neorv32_package is
 
   -- Privilege Modes ------------------------------------------------------------------------
   -- -------------------------------------------------------------------------------------------
-  type privilege_level_t is (MACHINE, SUPERVISOR, USER);
+  type privilege_level_t is (MACHINE, HYPERVISOR, SUPERVISOR, USER);
   type privilege_level_vector is array (privilege_level_t) of std_ulogic;
   function encode_mpp(prv: privilege_level_t) return std_ulogic_vector;
   function decode_mpp(prv: std_ulogic_vector(1 downto 0)) return privilege_level_t;
@@ -1162,6 +1162,7 @@ package body neorv32_package is
   begin
     with prv select ret :=
       "11" when MACHINE,
+      "10" when HYPERVISOR,
       "01" when SUPERVISOR,
       "00" when USER;
     return ret;
@@ -1171,6 +1172,7 @@ package body neorv32_package is
   begin
     case prv is
       when "11" => ret := MACHINE;
+      when "10" => ret := HYPERVISOR;
       when "01" => ret := SUPERVISOR;
       when "00" => ret := USER;
       when others =>
