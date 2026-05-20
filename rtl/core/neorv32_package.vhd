@@ -427,6 +427,8 @@ package neorv32_package is
   -- machine trap setup --
   constant csr_mstatus_c        : std_ulogic_vector(11 downto 0) := x"300";
   constant csr_misa_c           : std_ulogic_vector(11 downto 0) := x"301";
+  constant csr_medeleg_c        : std_ulogic_vector(11 downto 0) := x"302";
+  constant csr_mideleg_c        : std_ulogic_vector(11 downto 0) := x"303";
   constant csr_mie_c            : std_ulogic_vector(11 downto 0) := x"304";
   constant csr_mtvec_c          : std_ulogic_vector(11 downto 0) := x"305";
   constant csr_mcounteren_c     : std_ulogic_vector(11 downto 0) := x"306";

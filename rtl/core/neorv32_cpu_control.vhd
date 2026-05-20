@@ -138,6 +138,8 @@ architecture neorv32_cpu_control_rtl of neorv32_cpu_control is
     mie_mei      : std_ulogic; -- machine external interrupt enable
     mie_mti      : std_ulogic; -- machine timer interrupt enable
     mie_firq     : std_ulogic_vector(15 downto 0); -- fast interrupt enable
+    medeleg      : std_ulogic_vector(31 downto 0); -- machine exception delegation
+    mideleg      : std_ulogic_vector(31 downto 0); -- machine interrupt delegation
     mepc         : std_ulogic_vector(31 downto 0); -- machine exception PC
     mcause       : std_ulogic_vector(5 downto 0);  -- machine trap cause
     mtvec        : std_ulogic_vector(31 downto 0); -- machine trap-handler base address
@@ -1003,6 +1005,8 @@ begin
       csr.mie_mei      <= '0';
       csr.mie_mti      <= '0';
       csr.mie_firq     <= (others => '0');
+      csr.medeleg      <= (others => '0');
+      csr.mideleg      <= (others => '0');
       csr.mtvec        <= (others => '0');
       csr.mscratch     <= (others => '0');
       csr.mepc         <= (others => '0');
@@ -1035,6 +1039,12 @@ begin
             csr.mie_mti  <= csr_wdata(7);
             csr.mie_mei  <= csr_wdata(11);
             csr.mie_firq <= csr_wdata(31 downto 16);
+
+          when csr_medeleg_c => -- machine exception delegation
+            csr.medeleg <= csr_wdata;
+
+          when csr_mideleg_c => -- machine interrupt delegation
+            csr.mideleg <= csr_wdata;
 
           when csr_mtvec_c => -- machine trap-handler base address
             csr.mtvec <= csr_wdata(31 downto 2) & '0' & csr_wdata(0); -- base + mode (vectored/direct)
@@ -1210,6 +1220,12 @@ begin
             csr_rdata(7)  <= csr.mie_mti;
             csr_rdata(11) <= csr.mie_mei;
             csr_rdata(31 downto 16) <= csr.mie_firq;
+
+          when csr_medeleg_c => -- machine exception delegation
+            csr_rdata <= csr.medeleg;
+
+          when csr_mideleg_c => -- machine interrupt delegation
+            csr_rdata <= csr.mideleg;
 
           when csr_mtvec_c => -- machine trap-handler base address
             csr_rdata <= csr.mtvec;
