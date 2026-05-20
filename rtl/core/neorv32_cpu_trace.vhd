@@ -839,6 +839,8 @@ begin
             write(line_v, string'("M "));
           elsif (trace_i.mode = "00") then
             write(line_v, string'("U "));
+          elsif (trace_i.mode = "01") then
+            write(line_v, string'("S "));
           else
             write(line_v, string'("? "));
           end if;

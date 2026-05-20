@@ -384,6 +384,7 @@ package neorv32_package is
   constant funct12_ebreak_c : std_ulogic_vector(11 downto 0) := x"001";
   constant funct12_wfi_c    : std_ulogic_vector(11 downto 0) := x"105";
   constant funct12_mret_c   : std_ulogic_vector(11 downto 0) := x"302";
+  constant funct12_sret_c   : std_ulogic_vector(11 downto 0) := x"102";
   constant funct12_dret_c   : std_ulogic_vector(11 downto 0) := x"7b2";
 
   -- RISC-V Floating-Point Stuff ------------------------------------------------------------

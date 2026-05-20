@@ -456,8 +456,8 @@ begin
             case exec.ir(instr_imm12_lsb_c+2 downto instr_imm12_lsb_c) is -- three LSBs are sufficient here
               when "000"  => trap.ecall     <= '1'; -- ecall
               when "001"  => trap.ebreak    <= '1'; -- ebreak
-              when "010"  => exec_nxt.state <= S_TRAP_EXIT; -- xret
-              when "101"  => exec_nxt.state <= S_SLEEP; -- wfi
+              when "010"  => exec_nxt.state <= S_TRAP_EXIT; -- xret (Trap return instructions mret, sret, mnret)
+              when "101"  => exec_nxt.state <= S_SLEEP; -- wfi (interrupt management instructions)
               when others => exec_nxt.state <= S_DISPATCH; -- illegal or CSR operation
             end case;
           elsif (funct3_v /= funct3_zimop_c) and -- write to CSR if not may-be-operation
@@ -748,6 +748,7 @@ begin
               when funct12_ecall_c  => illegal_cmd <= '0'; -- ecall is always allowed
               when funct12_ebreak_c => illegal_cmd <= '0'; -- ebreak is always allowed
               when funct12_mret_c   => illegal_cmd <= bool_to_ulogic_f(csr.prv_level /= MACHINE) or debug_ctrl.run; -- mret allowed in (real/non-debug) M-mode only
+              when funct12_sret_c   => illegal_cmd <= bool_to_ulogic_f(csr.prv_level = USER) or debug_ctrl.run; -- sret allowed in (real/non-debug) M- and S-mode only (not U-mode)
               when funct12_dret_c   => illegal_cmd <= not debug_ctrl.run; -- dret allowed in debug mode only
               when funct12_wfi_c    => illegal_cmd <= bool_to_ulogic_f(csr.prv_level /= MACHINE) and csr.mstatus_tw; -- wfi allowed in M-mode or if TW is zero
               when others           => illegal_cmd <= '1'; -- undefined
