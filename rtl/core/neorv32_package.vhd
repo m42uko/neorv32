@@ -424,6 +424,17 @@ package neorv32_package is
   constant csr_fflags_c         : std_ulogic_vector(11 downto 0) := x"001";
   constant csr_frm_c            : std_ulogic_vector(11 downto 0) := x"002";
   constant csr_fcsr_c           : std_ulogic_vector(11 downto 0) := x"003";
+  -- supervisor protection and translation --
+  constant csr_satp_c           : std_ulogic_vector(11 downto 0) := x"180";
+  constant csr_sstatus_c        : std_ulogic_vector(11 downto 0) := x"100";
+  constant csr_sie_c            : std_ulogic_vector(11 downto 0) := x"104";
+  constant csr_stvec_c          : std_ulogic_vector(11 downto 0) := x"105";
+  -- supervisor trap handling --
+  constant csr_sscratch_c       : std_ulogic_vector(11 downto 0) := x"140";
+  constant csr_sepc_c           : std_ulogic_vector(11 downto 0) := x"141";
+  constant csr_scause_c         : std_ulogic_vector(11 downto 0) := x"142";
+  constant csr_stval_c          : std_ulogic_vector(11 downto 0) := x"143";
+  constant csr_sip_c            : std_ulogic_vector(11 downto 0) := x"144";
   -- machine trap setup --
   constant csr_mstatus_c        : std_ulogic_vector(11 downto 0) := x"300";
   constant csr_misa_c           : std_ulogic_vector(11 downto 0) := x"301";

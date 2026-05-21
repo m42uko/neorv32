@@ -225,7 +225,7 @@ architecture neorv32_cpu_trace_simlog_rtl of neorv32_cpu_trace_simlog is
     machine  : std_ulogic_vector(31 downto 0); -- instruction word
     mnemonic : string(1 to 11); -- according assembly mnemonic
   end record;
-  type inst_t is array (0 to 230) of inst_touple_c;
+  type inst_t is array (0 to 231) of inst_touple_c;
   constant inst_c : inst_t := (
     ("-------------------------0110111", "lui        "), -- base ISA
     ("-------------------------0010111", "auipc      "),
@@ -270,6 +270,7 @@ architecture neorv32_cpu_trace_simlog_rtl of neorv32_cpu_trace_simlog is
     ("00010000010100000000000001110011", "wfi        "),
     ("00110000001000000000000001110011", "mret       "),
     ("01111011001000000000000001110011", "dret       "),
+    ("00010000001000000000000001110011", "sret       "), -- S
     ("-----------------010-----1100011", "beqi       "), -- Zibi
     ("-----------------011-----1100011", "bnei       "),
     ("-------------------------0001011", "custom0    "), -- custom instructions
@@ -719,6 +720,10 @@ architecture neorv32_cpu_trace_simlog_rtl of neorv32_cpu_trace_simlog is
       when csr_hpmcounter29h_c  => return "hpmcounter29h";
       when csr_hpmcounter30h_c  => return "hpmcounter30h";
       when csr_hpmcounter31h_c  => return "hpmcounter31h";
+      -- supervisor registers
+      when csr_satp_c           => return "satp";
+      when csr_medeleg_c        => return "medeleg";
+      when csr_mideleg_c        => return "mideleg";
       -- machine information registers --
       when csr_mvendorid_c      => return "mvendorid";
       when csr_marchid_c        => return "marchid";

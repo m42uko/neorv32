@@ -118,6 +118,7 @@ architecture neorv32_cpu_control_rtl of neorv32_cpu_control is
     env_pend  : std_ulogic; -- pending start of trap environment
     env_enter : std_ulogic; -- enter trap environment
     env_exit  : std_ulogic; -- leave trap environment
+    mret      : std_ulogic; -- returning via mret
     instr_be  : std_ulogic; -- instruction fetch bus error
     instr_ma  : std_ulogic; -- instruction fetch misaligned address
     instr_il  : std_ulogic; -- illegal instruction
@@ -132,6 +133,9 @@ architecture neorv32_cpu_control_rtl of neorv32_cpu_control is
     mstatus_mie  : std_ulogic; -- machine-mode IRQ enable
     mstatus_mpie : std_ulogic; -- previous machine-mode IRQ enable
     mstatus_mpp  : privilege_level_t; -- machine previous privilege mode
+    mstatus_sie  : std_ulogic; -- supervisor-mode IRQ enable
+    mstatus_spie : std_ulogic; -- previous supervisor-mode IRQ enable
+    mstatus_spp  : std_ulogic; -- supervisor previous privilege mode ('1' if S-mode, '0' if U-mode)
     mstatus_mprv : std_ulogic; -- effective privilege level for load/stores
     mstatus_tw   : std_ulogic; -- do not allow user mode to execute WFI instruction when set
     mie_msi      : std_ulogic; -- machine software interrupt enable
@@ -145,6 +149,15 @@ architecture neorv32_cpu_control_rtl of neorv32_cpu_control is
     mtvec        : std_ulogic_vector(31 downto 0); -- machine trap-handler base address
     mtval        : std_ulogic_vector(31 downto 0); -- machine bad address or instruction
     mscratch     : std_ulogic_vector(31 downto 0); -- machine scratch register
+    sepc         : std_ulogic_vector(31 downto 0); -- supervisor exception PC
+    scause       : std_ulogic_vector(5 downto 0);  -- supervisor trap cause
+    stvec        : std_ulogic_vector(31 downto 0); -- supervisor trap-handler base address
+    stval        : std_ulogic_vector(31 downto 0); -- supervisor bad address or instruction
+    sscratch     : std_ulogic_vector(31 downto 0); -- supervisor scratch register
+    sie_ssie     : std_ulogic; -- supervisor software interrupt enable
+    sie_seie     : std_ulogic; -- supervisor external interrupt enable
+    sie_stie     : std_ulogic; -- supervisor timer interrupt enable
+    satp         : std_ulogic_vector(31 downto 0); -- supervisor address translation and protection
     mcounteren   : std_ulogic_vector(31 downto 0); -- machine counter access enable
     dcsr_ebreak  : privilege_level_vector; -- behavior of ebreak instruction in corresponding mode
     dcsr_step    : std_ulogic; -- single-step mode
@@ -170,6 +183,9 @@ architecture neorv32_cpu_control_rtl of neorv32_cpu_control is
   signal cnt_event    : std_ulogic_vector(10 downto 0); -- counter events
   signal ebreak_trig  : std_ulogic; -- environment break exception trigger
   signal trap_env     : std_ulogic_vector(6 downto 0); -- environment call cause-value helper
+
+  -- supervisor mode delegation of traps --
+  signal trap_delegated : std_ulogic;
 
 begin
 
@@ -214,7 +230,7 @@ begin
 
   -- Execution Micro Sequencer Comb ---------------------------------------------------------
   -- -------------------------------------------------------------------------------------------
-  exec_comb: process(exec, debug_ctrl, trap, hwtrig_i, frontend_i, csr, ctrl, alu_cp_done_i, lsu_wait_i, alu_add_i, branch_taken)
+  exec_comb: process(exec, debug_ctrl, trap, hwtrig_i, frontend_i, csr, ctrl, alu_cp_done_i, lsu_wait_i, alu_add_i, branch_taken, trap_delegated)
     variable opcode_v : std_ulogic_vector(6 downto 0);
     variable funct7_v : std_ulogic_vector(6 downto 0);
     variable funct3_v : std_ulogic_vector(2 downto 0);
@@ -228,6 +244,7 @@ begin
     exec_nxt          <= exec;
     trap.env_enter    <= '0';
     trap.env_exit     <= '0';
+    trap.mret         <= '0';
     trap.instr_be     <= '0';
     trap.instr_ma     <= '0';
     trap.ecall        <= '0';
@@ -303,10 +320,18 @@ begin
           exec_nxt.pc2 <= DEBUG_PARK_ADDR(31 downto 2) & "00"; -- start at "parking loop" <normal_entry>
         elsif (debug_ctrl.run = '1') and RISCV_ISA_Sdext then -- any other trap INSIDE debug mode
           exec_nxt.pc2 <= DEBUG_EXC_ADDR(31 downto 2) & "00"; -- start at "parking loop" <exception_entry>
-        elsif (csr.mtvec(0) = '1') and (trap.cause(6) = '1') then -- M-mode trap: vectored mode and interrupt
-          exec_nxt.pc2 <= csr.mtvec(31 downto 7) & trap.cause(4 downto 0) & "00"; -- PC = mtvec + 4 * mcause
-        else -- M-mode trap: direct mode
-          exec_nxt.pc2 <= csr.mtvec(31 downto 2) & "00"; -- PC = mtvec
+        elsif (csr.mtvec(0) = '1') and (trap.cause(6) = '1') then -- S/M-mode trap: vectored mode and interrupt
+          if trap_delegated = '1' then -- interrupt is delegated to S-mode
+            exec_nxt.pc2 <= csr.stvec(31 downto 7) & trap.cause(4 downto 0) & "00"; -- PC = stvec + 4 * scause
+          else -- interrupt is handled in M-mode
+            exec_nxt.pc2 <= csr.mtvec(31 downto 7) & trap.cause(4 downto 0) & "00"; -- PC = mtvec + 4 * mcause
+          end if;
+        else -- S/M-mode trap: direct mode
+          if trap_delegated = '1' then -- exception is delegated to S-mode
+            exec_nxt.pc2 <= csr.stvec(31 downto 2) & "00"; -- PC = stvec
+          else -- exception is handled in M-mode
+            exec_nxt.pc2 <= csr.mtvec(31 downto 2) & "00"; -- PC = mtvec
+          end if;
         end if;
         trap.env_enter <= '1';
         exec_nxt.state <= S_RESTART; -- restart instruction fetch
@@ -316,7 +341,13 @@ begin
         if (debug_ctrl.run = '1') and RISCV_ISA_Sdext then -- debug mode exit
           exec_nxt.pc2 <= csr.dpc(31 downto 1) & '0';
         else -- normal end of trap
-          exec_nxt.pc2 <= csr.mepc(31 downto 1) & '0';
+          if exec.ir(instr_imm12_lsb_c+11 downto instr_imm12_lsb_c+5) = "0011000" then -- returning via mret
+            exec_nxt.pc2 <= csr.mepc(31 downto 1) & '0';
+            trap.mret <= '1';
+          else -- returning via sret
+            exec_nxt.pc2 <= csr.sepc(31 downto 1) & '0';
+            trap.mret <= '0';
+          end if;
         end if;
         trap.env_exit  <= '1';
         exec_nxt.state <= S_RESTART; -- restart instruction fetch
@@ -575,7 +606,7 @@ begin
         csr_valid(2) <= bool_to_ulogic_f(RISCV_ISA_U);
 
       -- machine-controlled supervisor-mode CSRs --
-      when csr_medeleg_c | csr_mideleg_c =>
+      when csr_medeleg_c | csr_mideleg_c | csr_satp_c | csr_sstatus_c | csr_sie_c | csr_stvec_c | csr_sscratch_c | csr_sepc_c | csr_scause_c | csr_stval_c | csr_sip_c =>
         csr_valid(2) <= bool_to_ulogic_f(RISCV_ISA_S);
 
       -- physical memory protection (PMP) --
@@ -815,9 +846,9 @@ begin
       trap.irq_pnd <= '0' & irq_fast_i & irq_machine_i;
       -- interrupt buffer: local feedback to ensure requests stay active until trap environment has started --
       trap.irq_buf(irq_db_halt_c) <= debug_ctrl.trig_halt                          or (trap.env_pend and trap.irq_buf(irq_db_halt_c));
-      trap.irq_buf(irq_msi_irq_c) <= (trap.irq_pnd(irq_msi_irq_c) and csr.mie_msi) or (trap.env_pend and trap.irq_buf(irq_msi_irq_c));
-      trap.irq_buf(irq_mei_irq_c) <= (trap.irq_pnd(irq_mei_irq_c) and csr.mie_mei) or (trap.env_pend and trap.irq_buf(irq_mei_irq_c));
-      trap.irq_buf(irq_mti_irq_c) <= (trap.irq_pnd(irq_mti_irq_c) and csr.mie_mti) or (trap.env_pend and trap.irq_buf(irq_mti_irq_c));
+      trap.irq_buf(irq_msi_irq_c) <= (trap.irq_pnd(irq_msi_irq_c) and csr.mie_msi and (not csr.medeleg(3) or csr.sie_ssie)) or (trap.env_pend and trap.irq_buf(irq_msi_irq_c));
+      trap.irq_buf(irq_mei_irq_c) <= (trap.irq_pnd(irq_mei_irq_c) and csr.mie_mei and (not csr.medeleg(11) or csr.sie_seie)) or (trap.env_pend and trap.irq_buf(irq_mei_irq_c));
+      trap.irq_buf(irq_mti_irq_c) <= (trap.irq_pnd(irq_mti_irq_c) and csr.mie_mti and (not csr.medeleg(7) or csr.sie_stie)) or (trap.env_pend and trap.irq_buf(irq_mti_irq_c));
       for i in 0 to 15 loop
         trap.irq_buf(irq_firq_0_c+i) <= (trap.irq_pnd(irq_firq_0_c+i) and csr.mie_firq(i)) or (trap.env_pend and trap.irq_buf(irq_firq_0_c+i));
       end loop;
@@ -839,7 +870,6 @@ begin
 
   -- environment break exception trigger --
   ebreak_trig <= (trap.ebreak and (not csr.dcsr_ebreak(csr.prv_level)) and (not debug_ctrl.run)); -- Only take trap when we don't have the debugger set on ebreak for this mode
-
 
   -- Trap Triggers --------------------------------------------------------------------------
   -- -------------------------------------------------------------------------------------------
@@ -863,7 +893,7 @@ begin
   trap.irq_fire(0) <= '1' when
     ((exec.state = S_EXECUTE) or (exec.state = S_SLEEP)) and -- trigger system IRQ only in S_EXECUTE state or in sleep mode
     (or_reduce_f(trap.irq_buf(irq_firq_15_c downto irq_msi_irq_c)) = '1') and -- pending system IRQ
-    ((csr.mstatus_mie = '1') or (csr.prv_level = USER)) and -- IRQ only when in M-mode and MIE=1 OR when in U-mode
+    ((csr.mstatus_mie = '1' and csr.prv_level = MACHINE) or (csr.mstatus_sie = '1' and csr.prv_level = SUPERVISOR) or (csr.prv_level = USER)) and -- IRQ only when in M-mode and MIE=1 OR in S-mode and MIE=1 OR when in U-mode
     (debug_ctrl.run = '0') and (csr.dcsr_step = '0') else '0'; -- no system IRQs when in debug-mode / during single-stepping
 
   -- debug halt request interrupt? --
@@ -916,6 +946,25 @@ begin
   -- exception program counter: async. interrupt or sync. exception? --
   trap.pc <= exec.pc2 when (trap.cause(trap.cause'left) = '1') else exec.pc;
 
+  -- supervisor trap delegation --
+  smode_trap_delegation: if RISCV_ISA_S generate
+    smode_trap_delegation_p: process (all)
+      variable trap_id : integer range 0 to 31;
+    begin
+      trap_id := to_integer(unsigned(trap.cause(4 downto 0)));
+      trap_delegated <= '0';
+
+      if (csr.prv_level /= MACHINE) then -- Never transition from a more privileged mode to a less privileged mode
+        if trap.cause(trap.cause'high) = '0' then -- synchronous exception?
+          trap_delegated <= csr.medeleg(trap_id);
+        else -- interrupt?
+          trap_delegated <= csr.mideleg(trap_id);
+        end if;
+      end if;
+    end process smode_trap_delegation_p;
+  else generate
+    trap_delegated <= '0'; -- handle everything in machine mode if supervisor mode is not implemented
+  end generate;
 
   -- Debug-Mode Control ---------------------------------------------------------------------
   -- -------------------------------------------------------------------------------------------
@@ -999,6 +1048,7 @@ begin
   -- CSR Write Access -----------------------------------------------------------------------
   -- -------------------------------------------------------------------------------------------
   csr_write_access: process(rstn_i, clk_i)
+    variable tval : std_ulogic_vector(31 downto 0);
   begin
     if (rstn_i = '0') then
       csr.prv_level    <= MACHINE;
@@ -1018,6 +1068,15 @@ begin
       csr.mepc         <= (others => '0');
       csr.mcause       <= (others => '0');
       csr.mtval        <= (others => '0');
+      csr.stvec        <= (others => '0');
+      csr.stval        <= (others => '0');
+      csr.sscratch     <= (others => '0');
+      csr.sepc         <= (others => '0');
+      csr.scause       <= (others => '0');
+      csr.sie_seie     <= '0';
+      csr.sie_stie     <= '0';
+      csr.sie_ssie     <= '0';
+      csr.satp         <= (others => '0');
       csr.mcounteren   <= (others => '0');
       csr.dcsr_ebreak  <= (others => '0');
       csr.dcsr_step    <= '0';
@@ -1034,15 +1093,26 @@ begin
         case ctrl.csr_addr is
 
           when csr_mstatus_c => -- machine status register (low word)
+            csr.mstatus_sie  <= csr_wdata(1);
+            csr.mstatus_spie <= csr_wdata(5);
+            csr.mstatus_spp  <= csr_wdata(8);
             csr.mstatus_mie  <= csr_wdata(3);
             csr.mstatus_mpie <= csr_wdata(7);
             csr.mstatus_mpp  <= decode_mpp(csr_wdata(12 downto 11));
             csr.mstatus_mprv <= csr_wdata(17);
             csr.mstatus_tw   <= csr_wdata(21);
 
+          when csr_sstatus_c => -- supervisor status register
+            csr.mstatus_sie  <= csr_wdata(1);
+            csr.mstatus_spie <= csr_wdata(5);
+            csr.mstatus_spp  <= csr_wdata(8);
+
           when csr_mie_c => -- machine interrupt enable
+            csr.sie_ssie <= csr_wdata(1);
             csr.mie_msi  <= csr_wdata(3);
+            csr.sie_stie <= csr_wdata(5);
             csr.mie_mti  <= csr_wdata(7);
+            csr.sie_seie <= csr_wdata(9);
             csr.mie_mei  <= csr_wdata(11);
             csr.mie_firq <= csr_wdata(31 downto 16);
 
@@ -1069,6 +1139,26 @@ begin
 
           when csr_mtval_c => -- machine trap value
             csr.mtval <= csr_wdata;
+          
+          when csr_stvec_c => -- supervisor trap-handler base address
+            csr.stvec <= csr_wdata(31 downto 2) & '0' & csr_wdata(0); -- base + mode (vectored/direct)
+
+          when csr_sscratch_c => -- supervisor scratch
+            csr.sscratch <= csr_wdata;
+
+          when csr_sepc_c => -- supervisor exception program counter
+            csr.sepc <= csr_wdata(31 downto 1) & '0';
+
+          when csr_scause_c => -- supervisor trap cause
+            csr.scause <= csr_wdata(31) & csr_wdata(4 downto 0);
+
+          when csr_stval_c => -- supervisor trap value
+            csr.stval <= csr_wdata;
+          
+          when csr_sie_c => -- supervisor interrupt enable
+            csr.sie_ssie  <= csr_wdata(1);
+            csr.sie_stie  <= csr_wdata(5);
+            csr.sie_seie  <= csr_wdata(9);
 
           when csr_dcsr_c => -- debug mode control and status
             csr.dcsr_step    <= csr_wdata(2);
@@ -1098,29 +1188,41 @@ begin
             csr.dcsr_cause <= trap.cause(2 downto 0);
             csr.dcsr_prv   <= csr.prv_level;
             csr.dpc        <= trap.pc(31 downto 1) & '0';
-          else -- trap to machine-mode
-            csr.prv_level    <= MACHINE;
-            csr.mstatus_mpp  <= csr.prv_level;
-            csr.mstatus_mie  <= '0';
-            csr.mstatus_mpie <= csr.mstatus_mie;
-            csr.mcause       <= trap.cause(6) & trap.cause(4 downto 0);
-            csr.mepc         <= trap.pc(31 downto 1) & '0';
+          else -- trap to supervisor/machine-mode
             if (trap.cause(6) = '0') then -- sync. exception
               if (trap.cause(2) = '1') then -- load/store misaligned/access fault
-                csr.mtval <= lsu_mar_i;
+                tval := lsu_mar_i;
               elsif (trap.cause(1 downto 0) = "10") then -- illegal instruction
                 if RISCV_ISA_C and (exec.ci = '1') then
-                  csr.mtval <= x"0000" & exec.irc;
+                  tval := x"0000" & exec.irc;
                 else
-                  csr.mtval <= exec.ir;
+                  tval := exec.ir;
                 end if;
               elsif (not RISCV_ISA_C) and (trap.cause(1 downto 0) = "00") then -- instruction address misaligned
-                csr.mtval <= exec.pc2;
+                tval := exec.pc2;
               else -- everything else
-                csr.mtval <= (others => '0');
+                tval := (others => '0');
               end if;
             else -- interrupt
-              csr.mtval <= (others => '0');
+              tval := (others => '0');
+            end if;
+
+            if trap_delegated then -- Trap to S-Mode
+              csr.prv_level    <= SUPERVISOR;
+              csr.mstatus_spp  <= '1' when (csr.prv_level /= USER) else '0';
+              csr.mstatus_sie  <= '0';
+              csr.mstatus_spie <= csr.mstatus_sie;
+              csr.scause       <= trap.cause(6) & trap.cause(4 downto 0);
+              csr.sepc         <= trap.pc(31 downto 1) & '0';
+              csr.stval        <= tval;
+            else -- Trap to M-Mode
+              csr.prv_level    <= MACHINE;
+              csr.mstatus_mpp  <= csr.prv_level;
+              csr.mstatus_mie  <= '0';
+              csr.mstatus_mpie <= csr.mstatus_mie;
+              csr.mcause       <= trap.cause(6) & trap.cause(4 downto 0);
+              csr.mepc         <= trap.pc(31 downto 1) & '0';
+              csr.mtval        <= tval;
             end if;
           end if;
         end if;
@@ -1134,14 +1236,21 @@ begin
           if (csr.dcsr_prv /= MACHINE) then
             csr.mstatus_mprv <= '0'; -- clear if return to priv. level less than M
           end if;
-        else -- return from machine-mode trap
-          csr.prv_level <= csr.mstatus_mpp;
-          if (csr.mstatus_mpp /= MACHINE) then
-            csr.mstatus_mprv <= '0'; -- clear if return to priv. level less than M
+        else -- return from supervisor/machine-mode trap
+          if trap.mret then
+            csr.prv_level <= csr.mstatus_mpp;
+            if (csr.mstatus_mpp /= MACHINE) then
+              csr.mstatus_mprv <= '0'; -- clear if return to priv. level less than M
+            end if;
+            csr.mstatus_mpp  <= USER; -- set to least-privileged level that is supported
+            csr.mstatus_mie  <= csr.mstatus_mpie;
+            csr.mstatus_mpie <= '1';
+          else
+            csr.prv_level    <= SUPERVISOR when csr.mstatus_spp = '1' else USER;
+            csr.mstatus_spp  <= '0';
+            csr.mstatus_sie  <= csr.mstatus_spie;
+            csr.mstatus_spie <= '1';
           end if;
-          csr.mstatus_mpp  <= USER; -- set to least-privileged level that is supported
-          csr.mstatus_mie  <= csr.mstatus_mpie;
-          csr.mstatus_mpie <= '1';
         end if;
       end if;
 
@@ -1204,11 +1313,19 @@ begin
           -- machine trap setup
           -- --------------------------------------------------------------------
           when csr_mstatus_c => -- machine status register, low word
+            csr_rdata(1)  <= csr.mstatus_sie;
             csr_rdata(3)  <= csr.mstatus_mie;
+            csr_rdata(4)  <= csr.mstatus_spie;
             csr_rdata(7)  <= csr.mstatus_mpie;
+            csr_rdata(8)  <= csr.mstatus_spp;
             csr_rdata(12 downto 11) <= encode_mpp(csr.mstatus_mpp);
             csr_rdata(17) <= csr.mstatus_mprv;
             csr_rdata(21) <= csr.mstatus_tw and bool_to_ulogic_f(RISCV_ISA_U);
+
+          when csr_sstatus_c => -- supervisor status register, low word (restricted view of mstatus)
+            csr_rdata(1)  <= csr.mstatus_sie;
+            csr_rdata(4)  <= csr.mstatus_spie;
+            csr_rdata(8)  <= csr.mstatus_spp;
 
           when csr_misa_c => -- ISA and extensions
             csr_rdata(0)  <= bool_to_ulogic_f(RISCV_ISA_A);
@@ -1223,8 +1340,11 @@ begin
             csr_rdata(31 downto 30) <= "01"; -- MXL = 32
 
           when csr_mie_c => -- machine interrupt-enable register
+            csr_rdata(1)  <= csr.sie_ssie;
             csr_rdata(3)  <= csr.mie_msi;
+            csr_rdata(5)  <= csr.sie_stie;
             csr_rdata(7)  <= csr.mie_mti;
+            csr_rdata(9)  <= csr.sie_seie;
             csr_rdata(11) <= csr.mie_mei;
             csr_rdata(31 downto 16) <= csr.mie_firq;
 
@@ -1236,6 +1356,14 @@ begin
 
           when csr_mtvec_c => -- machine trap-handler base address
             csr_rdata <= csr.mtvec;
+
+          when csr_stvec_c => -- supervisor trap-handler base address
+            csr_rdata <= csr.stvec;
+          
+          when csr_sie_c => -- supervisor interrupt-enable register
+            csr_rdata(1)  <= csr.sie_ssie;
+            csr_rdata(5)  <= csr.sie_stie;
+            csr_rdata(9) <= csr.sie_seie;
 
           when csr_mcounteren_c => -- machine counter enable register
             if RISCV_ISA_U and (RISCV_ISA_Zicntr or RISCV_ISA_Zihpm) then
@@ -1263,6 +1391,25 @@ begin
             csr_rdata(7)  <= trap.irq_pnd(irq_mti_irq_c);
             csr_rdata(11) <= trap.irq_pnd(irq_mei_irq_c);
             csr_rdata(31 downto 16) <= trap.irq_pnd(irq_firq_15_c downto irq_firq_0_c);
+          
+          -- --------------------------------------------------------------------
+          -- supervisor trap handling
+          -- --------------------------------------------------------------------
+          when csr_sscratch_c => -- supervisor scratch register
+            csr_rdata <= csr.sscratch;
+
+          when csr_sepc_c => -- supervisor exception program counter
+            csr_rdata <= csr.sepc(31 downto 1) & '0';
+
+          when csr_scause_c => -- supervisor trap cause
+            csr_rdata(31) <= csr.scause(5);
+            csr_rdata(4 downto 0) <= csr.scause(4 downto 0); 
+          
+          when csr_stval_c => -- supervisor trap value
+            csr_rdata <= csr.stval;
+
+          when csr_sip_c => -- supervisor interrupt pending
+            report "Not yet implemented" severity FAILURE; -- TODO: implement supervisor interrupt pending bits
 
           -- --------------------------------------------------------------------
           -- machine information

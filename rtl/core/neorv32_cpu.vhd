@@ -118,6 +118,7 @@ architecture neorv32_cpu_rtl of neorv32_cpu is
   signal ctrl     : ctrl_bus_t; -- main control bus
   signal frontend : if_bus_t;   -- front-end to back-end interface
   signal dbus_req : bus_req_t;  -- intermediate data memory request
+  signal ibus_req : bus_req_t;  -- intermediate instruction fetch address
 
   -- wiring --
   signal if_pmp_addr : std_ulogic_vector(31 downto 0); -- instruction fetch access address
@@ -138,9 +139,8 @@ architecture neorv32_cpu_rtl of neorv32_cpu is
   signal lsu_wait    : std_ulogic;                     -- wait for current data bus access
   signal csr_rdata   : std_ulogic_vector(31 downto 0); -- CSR read data
   signal irq_machine : std_ulogic_vector(2 downto 0);  -- RISC-V standard machine-level interrupts
-
   -- external CSR interface read-back --
-  signal xcsr_tm, xcsr_cnt, xcsr_pmp, xcsr_alu, xcsr_res : std_ulogic_vector(31 downto 0);
+  signal xcsr_tm, xcsr_cnt, xcsr_pmp, xcsr_alu, xcsr_mmu, xcsr_res : std_ulogic_vector(31 downto 0);
 
 begin
 
@@ -227,7 +227,7 @@ begin
     rstn_i     => rstn_i,      -- global reset, low-active, async
     ctrl_i     => ctrl,        -- main control bus
     -- instruction fetch interface --
-    ibus_req_o => ibus_req_o,  -- request
+    ibus_req_o => ibus_req,  -- request
     ibus_rsp_i => ibus_rsp_i,  -- response
     -- PMP interface --
     pmp_addr_o => if_pmp_addr, -- access address
@@ -318,7 +318,7 @@ begin
   irq_machine <= mei_i & mti_i & msi_i;
 
   -- control-external CSR read-back --
-  xcsr_res <= xcsr_tm or xcsr_cnt or xcsr_alu or xcsr_pmp;
+  xcsr_res <= xcsr_tm or xcsr_cnt or xcsr_alu or xcsr_pmp or xcsr_mmu;
 
   -- CPU is sleeping --
   sleep_o <= not ctrl.cnt_event(cnt_event_cy_c);
@@ -481,9 +481,6 @@ begin
     dbus_rsp_i  => dbus_rsp_i  -- response
   );
 
-  -- memory request --
-  dbus_req_o <= dbus_req;
-
 
   -- Physical Memory Protection (PMP) -------------------------------------------------------
   -- -------------------------------------------------------------------------------------------
@@ -518,6 +515,43 @@ begin
     xcsr_pmp   <= (others => '0');
     if_pmp_err <= '0';
     rw_pmp_err <= '0';
+  end generate;
+
+  -- Memory Management Unit -----------------------------------------------------------------
+  -- -------------------------------------------------------------------------------------------
+  mmu_inst_true:
+  if true generate
+    neorv32_cpu_mmu_inst: entity neorv32.neorv32_cpu_mmu
+    generic map (
+      MMU_TLB_SIZE => 4 -- number of TLB entries, has to be a power of 2
+    )
+    port map (
+      -- global control --
+      clk_i       => clk_i,          -- global clock, rising edge
+      rstn_i      => rstn_i,         -- global reset, low-active, async
+      -- CSR interface --
+      ctrl_i      => ctrl,           -- main control bus
+      csr_rdata_o => xcsr_mmu,       -- read data
+      -- bus interfaces --
+      ibus_req_i  => ibus_req,       -- virtual instruction access request
+      dbus_req_i  => dbus_req,       -- virtual data access request
+      ibus_req_o  => ibus_req_o,     -- physical instruction access request
+      dbus_req_o  => dbus_req_o,     -- physical data access request
+      -- page faults --
+      fault_i_o   => open,           -- instruction page fault
+      fault_l_o   => open,           -- load page fault
+      fault_s_o   => open            -- store page fault
+    );
+  end generate;
+
+  mmu_inst_false:
+  if not true generate
+    ibus_req_o     <= ibus_req;
+    dbus_req_o     <= dbus_req;
+    xcsr_mmu       <= (others => '0');
+    -- i_page_fault   <= '0';
+    -- l_page_fault   <= '0';
+    -- s_page_fault   <= '0';
   end generate;
 
 
