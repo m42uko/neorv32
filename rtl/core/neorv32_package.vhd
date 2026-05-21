@@ -324,6 +324,7 @@ package neorv32_package is
   constant opcode_store_c  : std_ulogic_vector(6 downto 0) := "0100011"; -- store
   constant opcode_amo_c    : std_ulogic_vector(6 downto 0) := "0101111"; -- atomic memory access
   constant opcode_fence_c  : std_ulogic_vector(6 downto 0) := "0001111"; -- fence / fence.i
+
   -- system/csr --
   constant opcode_system_c : std_ulogic_vector(6 downto 0) := "1110011"; -- environment/CSR access
   -- floating point operations --
@@ -386,6 +387,7 @@ package neorv32_package is
   constant funct12_mret_c   : std_ulogic_vector(11 downto 0) := x"302";
   constant funct12_sret_c   : std_ulogic_vector(11 downto 0) := x"102";
   constant funct12_dret_c   : std_ulogic_vector(11 downto 0) := x"7b2";
+  constant funct12_sfence_c : std_ulogic_vector(11 downto 0) := x"120";
 
   -- RISC-V Floating-Point Stuff ------------------------------------------------------------
   -- -------------------------------------------------------------------------------------------
@@ -425,10 +427,11 @@ package neorv32_package is
   constant csr_frm_c            : std_ulogic_vector(11 downto 0) := x"002";
   constant csr_fcsr_c           : std_ulogic_vector(11 downto 0) := x"003";
   -- supervisor protection and translation --
-  constant csr_satp_c           : std_ulogic_vector(11 downto 0) := x"180";
   constant csr_sstatus_c        : std_ulogic_vector(11 downto 0) := x"100";
   constant csr_sie_c            : std_ulogic_vector(11 downto 0) := x"104";
   constant csr_stvec_c          : std_ulogic_vector(11 downto 0) := x"105";
+  constant csr_scounteren_c     : std_ulogic_vector(11 downto 0) := x"106";
+  constant csr_satp_c           : std_ulogic_vector(11 downto 0) := x"180";
   -- supervisor trap handling --
   constant csr_sscratch_c       : std_ulogic_vector(11 downto 0) := x"140";
   constant csr_sepc_c           : std_ulogic_vector(11 downto 0) := x"141";
@@ -885,6 +888,10 @@ package neorv32_package is
     ir_funct12   : std_ulogic_vector(11 downto 0); -- funct12 bit field
     ir_opcode    : std_ulogic_vector(6 downto 0);  -- opcode bit field
     ir_rvc       : std_ulogic_vector(15 downto 0); -- compressed instruction word
+    -- memory management unit --
+    mmu_mode     : std_ulogic;                     -- memory management enable
+    mmu_asid     : std_ulogic_vector(8 downto 0);  -- address space identifier
+    mmu_ppn      : std_ulogic_vector(21 downto 0); -- physical page number (for address translation)
     -- status --
     cpu_priv     : privilege_level_t;              -- effective privilege mode
     cpu_trap     : std_ulogic;                     -- set when CPU is entering trap
@@ -929,6 +936,9 @@ package neorv32_package is
     ir_funct12   => (others => '0'),
     ir_opcode    => (others => '0'),
     ir_rvc       => (others => '0'),
+    mmu_mode     => '0',
+    mmu_asid     => (others => '0'),
+    mmu_ppn      => (others => '0'),
     cpu_priv     => USER,
     cpu_trap     => '0',
     cpu_sync_exc => '0',

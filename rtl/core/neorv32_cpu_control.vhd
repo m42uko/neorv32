@@ -485,7 +485,9 @@ begin
       -- ------------------------------------------------------------
         exec_nxt.state <= S_DISPATCH; -- default
         if (or_reduce_f(trap.exc_buf(exc_ialign_c downto exc_iaccess_c)) = '0') then -- non-illegal instruction
-          if (funct3_v = funct3_env_c) then -- environment instruction
+          if (RISCV_ISA_S and exec.ir(instr_funct7_msb_c downto instr_funct7_lsb_c) = "0001001") then -- sfence.vma
+            exec_nxt.state <= S_DISPATCH; -- FIXME: I actually need to do something here!
+          elsif (funct3_v = funct3_env_c) then -- environment instruction
             case exec.ir(instr_imm12_lsb_c+2 downto instr_imm12_lsb_c) is -- three LSBs are sufficient here
               when "000"  => trap.ecall     <= '1'; -- ecall
               when "001"  => trap.ebreak    <= '1'; -- ebreak
@@ -561,6 +563,16 @@ begin
   ctrl_o.cpu_sync_exc <= trap.exc_fire;
   ctrl_o.cpu_debug    <= debug_ctrl.run;
   ctrl_o.cpu_fence    <= ctrl.cpu_fence;
+  -- memory management unit --
+  ctrl_mmu_en: if RISCV_ISA_S generate
+    ctrl_o.mmu_mode <= csr.satp(31);
+    ctrl_o.mmu_asid <= csr.satp(30 downto 22);
+    ctrl_o.mmu_ppn  <= csr.satp(21 downto 0);
+  else generate
+    ctrl_o.mmu_mode <= '0'; -- no virtual memory
+    ctrl_o.mmu_asid <= (others => '0');
+    ctrl_o.mmu_ppn  <= (others => '0');
+  end generate;
 
 
   -- Counter Events -------------------------------------------------------------------------
@@ -606,7 +618,7 @@ begin
         csr_valid(2) <= bool_to_ulogic_f(RISCV_ISA_U);
 
       -- machine-controlled supervisor-mode CSRs --
-      when csr_medeleg_c | csr_mideleg_c | csr_satp_c | csr_sstatus_c | csr_sie_c | csr_stvec_c | csr_sscratch_c | csr_sepc_c | csr_scause_c | csr_stval_c | csr_sip_c =>
+      when csr_medeleg_c | csr_mideleg_c | csr_satp_c | csr_sstatus_c | csr_sie_c | csr_stvec_c | csr_scounteren_c | csr_sscratch_c | csr_sepc_c | csr_scause_c | csr_stval_c | csr_sip_c =>
         csr_valid(2) <= bool_to_ulogic_f(RISCV_ISA_S);
 
       -- physical memory protection (PMP) --
@@ -790,6 +802,7 @@ begin
               when funct12_sret_c   => illegal_cmd <= bool_to_ulogic_f(csr.prv_level = USER) or debug_ctrl.run; -- sret allowed in (real/non-debug) M- and S-mode only (not U-mode)
               when funct12_dret_c   => illegal_cmd <= not debug_ctrl.run; -- dret allowed in debug mode only
               when funct12_wfi_c    => illegal_cmd <= bool_to_ulogic_f(csr.prv_level /= MACHINE) and csr.mstatus_tw; -- wfi allowed in M-mode or if TW is zero
+              when funct12_sfence_c => illegal_cmd <= '0' when RISCV_ISA_S else '1'; -- sfence only when virtual memory is implemented
               when others           => illegal_cmd <= '1'; -- undefined
             end case;
           end if;
@@ -946,8 +959,8 @@ begin
   -- exception program counter: async. interrupt or sync. exception? --
   trap.pc <= exec.pc2 when (trap.cause(trap.cause'left) = '1') else exec.pc;
 
-  -- supervisor trap delegation --
-  smode_trap_delegation: if RISCV_ISA_S generate
+  -- supervisor and virtual memory --
+  s_mode_enabled: if RISCV_ISA_S generate
     smode_trap_delegation_p: process (all)
       variable trap_id : integer range 0 to 31;
     begin
@@ -1173,6 +1186,9 @@ begin
           when csr_dscratch0_c => -- debug mode scratch register 0
             csr.dscratch0 <= csr_wdata;
 
+          when csr_satp_c => -- supervisor address translation and protection
+            csr.satp <= csr_wdata;
+
           when others => -- undefined or implemented somewhere else
             NULL;
 
@@ -1360,6 +1376,9 @@ begin
           when csr_stvec_c => -- supervisor trap-handler base address
             csr_rdata <= csr.stvec;
           
+          when csr_scounteren_c => -- supervisor counter enable register
+            csr_rdata <= (others => '0'); -- We do not support S-mode counters
+
           when csr_sie_c => -- supervisor interrupt-enable register
             csr_rdata(1)  <= csr.sie_ssie;
             csr_rdata(5)  <= csr.sie_stie;
@@ -1408,8 +1427,14 @@ begin
           when csr_stval_c => -- supervisor trap value
             csr_rdata <= csr.stval;
 
+          when csr_satp_c => -- supervisor address translation and protection
+            csr_rdata <= csr.satp;
+
           when csr_sip_c => -- supervisor interrupt pending
-            report "Not yet implemented" severity FAILURE; -- TODO: implement supervisor interrupt pending bits
+            csr_rdata(1) <= trap.irq_pnd(irq_msi_irq_c) and csr.mideleg(3); -- delegated MSI pending
+            csr_rdata(5) <= trap.irq_pnd(irq_mti_irq_c) and csr.mideleg(7); -- delegated MTI pending
+            csr_rdata(9) <= trap.irq_pnd(irq_mei_irq_c) and csr.mideleg(11); -- delegated ME
+            -- firq interrupts can not be delegated to supervisor mode, so no need to check mideleg bits for them
 
           -- --------------------------------------------------------------------
           -- machine information

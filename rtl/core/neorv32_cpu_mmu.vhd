@@ -75,4 +75,14 @@ begin
   fault_i_o <= '0';
   fault_l_o <= '0';
   fault_s_o <= '0';
+
+  foo : process(clk_i) is
+  begin
+    if rising_edge(clk_i) then
+      if ctrl_i.mmu_mode = '1' then
+        report "MMU is not implemented yet!" severity failure;
+      end if;
+    end if;
+  end process foo;
+
 end architecture neorv32_cpu_mmu_rtl;
