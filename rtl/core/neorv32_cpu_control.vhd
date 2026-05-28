@@ -565,7 +565,7 @@ begin
   ctrl_o.cpu_fence    <= ctrl.cpu_fence;
   -- memory management unit --
   ctrl_mmu_en: if RISCV_ISA_S generate
-    ctrl_o.mmu_mode <= csr.satp(31);
+    ctrl_o.mmu_mode <= csr.satp(31) when csr.prv_level /= MACHINE else '0'; -- Never use MMU in machine mode
     ctrl_o.mmu_asid <= csr.satp(30 downto 22);
     ctrl_o.mmu_ppn  <= csr.satp(21 downto 0);
   else generate

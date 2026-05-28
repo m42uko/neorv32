@@ -59,6 +59,10 @@ entity neorv32_cpu_mmu is
     dbus_req_i  : in  bus_req_t; -- virtual data access request
     ibus_req_o  : out bus_req_t; -- physical instruction access request
     dbus_req_o  : out bus_req_t; -- physical data access request
+    ibus_rsp_i  : in  bus_rsp_t; -- instruction access response
+    dbus_rsp_i  : in  bus_rsp_t; -- data access response
+    ibus_rsp_o  : out bus_rsp_t; -- instruction access response
+    dbus_rsp_o  : out bus_rsp_t; -- data access response
     -- page faults --
     fault_i_o   : out std_ulogic; -- instruction page fault
     fault_l_o   : out std_ulogic; -- load page fault
@@ -71,18 +75,13 @@ begin
   -- MMU implementation is currently not available, so just pass through the virtual addresses and disable paging --
   ibus_req_o <= ibus_req_i;
   dbus_req_o <= dbus_req_i;
+  ibus_rsp_o <= ibus_rsp_i;
+  dbus_rsp_o <= dbus_rsp_i;
   csr_rdata_o <= (others => '0');
   fault_i_o <= '0';
   fault_l_o <= '0';
   fault_s_o <= '0';
 
-  foo : process(clk_i) is
-  begin
-    if rising_edge(clk_i) then
-      if ctrl_i.mmu_mode = '1' then
-        report "MMU is not implemented yet!" severity failure;
-      end if;
-    end if;
-  end process foo;
+
 
 end architecture neorv32_cpu_mmu_rtl;

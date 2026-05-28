@@ -118,7 +118,9 @@ architecture neorv32_cpu_rtl of neorv32_cpu is
   signal ctrl     : ctrl_bus_t; -- main control bus
   signal frontend : if_bus_t;   -- front-end to back-end interface
   signal dbus_req : bus_req_t;  -- intermediate data memory request
-  signal ibus_req : bus_req_t;  -- intermediate instruction fetch address
+  signal ibus_req : bus_req_t;  -- intermediate instruction fetch request
+  signal dbus_rsp : bus_rsp_t;  -- intermediate data memory response
+  signal ibus_rsp : bus_rsp_t;  -- intermediate instruction fetch response
 
   -- wiring --
   signal if_pmp_addr : std_ulogic_vector(31 downto 0); -- instruction fetch access address
@@ -228,7 +230,7 @@ begin
     ctrl_i     => ctrl,        -- main control bus
     -- instruction fetch interface --
     ibus_req_o => ibus_req,  -- request
-    ibus_rsp_i => ibus_rsp_i,  -- response
+    ibus_rsp_i => ibus_rsp,  -- response
     -- PMP interface --
     pmp_addr_o => if_pmp_addr, -- access address
     pmp_priv_o => if_pmp_priv, -- access privilege level
@@ -478,7 +480,7 @@ begin
     pmp_fault_i => rw_pmp_err, -- PMP read/write access fault
     -- data bus --
     dbus_req_o  => dbus_req,   -- request
-    dbus_rsp_i  => dbus_rsp_i  -- response
+    dbus_rsp_i  => dbus_rsp  -- response
   );
 
 
@@ -535,6 +537,8 @@ begin
       -- bus interfaces --
       ibus_req_i  => ibus_req,       -- virtual instruction access request
       dbus_req_i  => dbus_req,       -- virtual data access request
+      ibus_rsp_i  => ibus_rsp,       -- virtual instruction access response
+      dbus_rsp_i  => dbus_rsp,       -- virtual data access response
       ibus_req_o  => ibus_req_o,     -- physical instruction access request
       dbus_req_o  => dbus_req_o,     -- physical data access request
       -- page faults --
@@ -548,6 +552,8 @@ begin
   if not true generate
     ibus_req_o     <= ibus_req;
     dbus_req_o     <= dbus_req;
+    ibus_rsp       <= ibus_rsp_i;
+    dbus_rsp       <= dbus_rsp_i;
     xcsr_mmu       <= (others => '0');
     -- i_page_fault   <= '0';
     -- l_page_fault   <= '0';

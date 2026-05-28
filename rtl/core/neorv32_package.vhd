@@ -112,6 +112,12 @@ package neorv32_package is
     lock  : std_ulogic; -- set if exclusive access request
   end record;
 
+  constant bus_req_meta_instr_c       : integer := 0; -- instruction/data access bit in bus_req_t.meta, '1' = instruction access, '0' = data access
+  constant bus_req_meta_priv_c        : integer := 1; -- privilege level bit in bus_req_t.meta, '1' = machine, 0 = 'user'
+  constant bus_req_meta_debug_c       : integer := 2; -- debug flag bit in bus_req_t.meta
+  constant bus_req_meta_core_id_lsb_c : natural := 3; -- core ID bit 0 in bus_req_t.meta
+  constant bus_req_meta_core_id_msb_c : natural := 4; -- core ID bit 2 in bus_req_t.meta
+
   -- bus request termination --
   constant req_terminate_c : bus_req_t := (
     meta  => (others => '0'),
